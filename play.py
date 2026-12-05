@@ -98,8 +98,8 @@ GUI_HELP = """[창 조작 키]  (창을 클릭해서 선택한 뒤 누르기)
   잔해      f = 넘기,  r = 제거,  t = 우회
   부축      j = A 부축,  k = B 부축,  l = 내려놓기
   지원 요청  n = A,  m = B
-  p = 자동(규칙 정책) 켜기/끄기,  space = 일시정지(자동일 때),  Esc = 종료
-범례: 주황 고리 로봇 / 파랑 A / 청록 B / 갈색 잔해(진할수록 높은 단계) / 초록 출구 /
+  p = 자동(규칙 정책) 켜기/끄기,  space = 재생/일시정지(자동일 때, 일시정지로 시작),  Esc = 종료
+범례: 주황 고리 + R = 로봇 / 파랑 + A = 생존자 A / 청록 + B = 생존자 B / 갈색 잔해(진할수록 높은 단계) / 초록 출구 /
       노란 테두리 3×3 시야 / 빨간 점 경고 / (--hidden) 빨간 테두리 위험도"""
 
 
@@ -108,19 +108,40 @@ def _norm_key(k) -> str:
     return "space" if k == " " else k
 
 
+def labeled_frame(env: RescueEnv, show_hidden: bool, cell: int = 40):
+    """viz.render_rgb 위에 로봇(R)·생존자(A/B) 글자를 붙인 RGB 배열."""
+    import numpy as np
+    from PIL import Image, ImageDraw
+    from viz import render_rgb
+
+    img = Image.fromarray(render_rgb(env.world, robot_pos=env.robot_pos, tick=max(env.tick, 1),
+                                     cell=cell, show_risk=show_hidden))
+    d = ImageDraw.Draw(img)
+
+    def tag(pos, text, color, dx):
+        x, y = pos[0] * cell + dx, pos[1] * cell + 1
+        d.rectangle([x - 1, y, x + 7 * len(text) + 1, y + 11], fill=(255, 255, 255))
+        d.text((x, y), text, fill=color)
+
+    tag(env.robot_pos, "R", (220, 110, 0), 1)
+    for i, (name, s) in enumerate(zip("AB", env.survivors)):
+        if s.active:
+            tag(s.pos, name, (30, 70, 200) if i == 0 else (0, 140, 170), 12 + 10 * i)
+    return np.asarray(img)
+
+
 def run_gui(env: RescueEnv, auto: bool, fps: int, show_hidden: bool) -> None:
-    from viz import Viewer, render_rgb
+    from viz import Viewer
 
     viewer = Viewer(title="RescueEnv", fps=fps)
     print(GUI_HELP)
-    total, paused, done = 0.0, False, False
+    total, paused, done = 0.0, auto, False          # 자동 모드는 일시정지로 시작 (space로 재생)
     last = "시작"
     while True:
-        frame = render_rgb(env.world, robot_pos=env.robot_pos, tick=max(env.tick, 1),
-                           show_risk=show_hidden)
+        frame = labeled_frame(env, show_hidden)
         a, b = env.survivors
         cap = (f"tick {env.tick} | {last} | A:{a.status.name} B:{b.status.name} | 보상 {total:+.2f}"
-               + (" | 자동" if auto else "") + (" | 일시정지" if paused else "")
+               + (" | 자동" if auto else "") + (" | 일시정지 (space로 재생)" if paused else "")
                + (f" | 종료: {env.termination.name}" if done else ""))
         if not viewer.show(frame, cap):
             break
@@ -157,11 +178,9 @@ def run_gui(env: RescueEnv, auto: bool, fps: int, show_hidden: bool) -> None:
 def save_episode_gif(env: RescueEnv, path: str, fps: int, show_hidden: bool) -> None:
     """규칙 정책으로 에피소드 하나를 돌려 GIF로 저장 (아래쪽 줄에 tick·행동·상태 표시)."""
     from PIL import Image, ImageDraw
-    from viz import render_rgb
 
     def frame(last: str) -> Image.Image:
-        img = Image.fromarray(render_rgb(env.world, robot_pos=env.robot_pos,
-                                         tick=max(env.tick, 1), show_risk=show_hidden))
+        img = Image.fromarray(labeled_frame(env, show_hidden))
         bar = Image.new("RGB", (img.width, 44), (250, 250, 250))
         d = ImageDraw.Draw(bar)
         a, b = env.survivors
