@@ -5,7 +5,9 @@ play.py - 환경을 직접 조작하거나 간단한 규칙 정책으로 돌려�
     python play.py --map empty         # 빈 방
     python play.py --seed 3            # 랜덤 생성 지도 (seed 3)
     python play.py --auto --seed 3     # 간단한 규칙 정책으로 자동 실행
-    python play.py --auto --hidden     # 숨김 정보(생존자 유형, D)도 표시
+    python play.py --auto --hidden     # 숨김 정보(생존자 유형, D, 위험도)도 표시
+    python play.py --gui               # 창에서 키보드로 조작
+    python play.py --gui --auto        # 규칙 정책 자동 실행을 애니메이션으로
 
 직접 조작 입력: 행동 번호(0~19) 또는 이름 (예: 7, MOVE_S, goto_b, cross). 같은 행동 여러 번은 "11*5".
 q 종료, h 도움말
@@ -77,6 +79,80 @@ def rule_policy(env: RescueEnv) -> Action:
     return Action.GOTO_EXIT1 if d[0] <= d[1] else Action.GOTO_EXIT2
 
 
+# ---------------------------------------------------------------------------
+# 창 모드 (①의 viz.Viewer 사용: pygame이 있으면 pygame, 없으면 matplotlib)
+# ---------------------------------------------------------------------------
+GUI_KEYS = {
+    "q": Action.MOVE_NW, "w": Action.MOVE_N, "e": Action.MOVE_NE,
+    "a": Action.MOVE_W, "s": Action.WAIT, "d": Action.MOVE_E,
+    "z": Action.MOVE_SW, "x": Action.MOVE_S, "c": Action.MOVE_SE,
+    "g": Action.GOTO_B, "1": Action.GOTO_EXIT1, "2": Action.GOTO_EXIT2,
+    "f": Action.CROSS, "r": Action.REMOVE, "t": Action.DETOUR,
+    "j": Action.SUPPORT_A, "k": Action.SUPPORT_B, "l": Action.RELEASE,
+    "n": Action.REQUEST_A, "m": Action.REQUEST_B,
+}
+GUI_HELP = """[창 조작 키]  (창을 클릭해서 선택한 뒤 누르기)
+  이동      q w e / a . d / z x c   (s = 대기)
+  목표 이동  g = B,  1 = 출구1,  2 = 출구2
+  잔해      f = 넘기,  r = 제거,  t = 우회
+  부축      j = A 부축,  k = B 부축,  l = 내려놓기
+  지원 요청  n = A,  m = B
+  p = 자동(규칙 정책) 켜기/끄기,  space = 일시정지(자동일 때),  Esc = 종료
+범례: 주황 고리 로봇 / 파랑 A / 청록 B / 갈색 잔해(진할수록 높은 단계) / 초록 출구 /
+      노란 테두리 3×3 시야 / 빨간 점 경고 / (--hidden) 빨간 테두리 위험도"""
+
+
+def _norm_key(k) -> str:
+    k = (k or "").lower()
+    return "space" if k == " " else k
+
+
+def run_gui(env: RescueEnv, auto: bool, fps: int, show_hidden: bool) -> None:
+    from viz import Viewer, render_rgb
+
+    viewer = Viewer(title="RescueEnv", fps=fps)
+    print(GUI_HELP)
+    total, paused, done = 0.0, False, False
+    last = "시작"
+    while True:
+        frame = render_rgb(env.world, robot_pos=env.robot_pos, tick=max(env.tick, 1),
+                           show_risk=show_hidden)
+        a, b = env.survivors
+        cap = (f"tick {env.tick} | {last} | A:{a.status.name} B:{b.status.name} | 보상 {total:+.2f}"
+               + (" | 자동" if auto else "") + (" | 일시정지" if paused else "")
+               + (f" | 종료: {env.termination.name}" if done else ""))
+        if not viewer.show(frame, cap):
+            break
+        action = None
+        for k in map(_norm_key, viewer.keys):
+            if k == "escape":
+                viewer.close()
+                return
+            if k == "p":
+                auto = not auto
+            elif k == "space":
+                paused = not paused
+            elif k in GUI_KEYS and not done:
+                action = GUI_KEYS[k]
+        if done:
+            continue
+        if action is None and auto and not paused:
+            action = rule_policy(env)
+        if action is None:
+            continue
+        _, r, te, tr, info = env.step(action)
+        total += r
+        last = action.name + ("" if info["action_valid"] else "(무효)")
+        print(f"tick {info['tick']}: {last}  보상 {r:+.3f}"
+              + (f"  붕괴 {info['collapsed_cells']}" if info["collapsed_cells"] else "")
+              + (f"  구조 {info['rescued_now']}" if info["rescued_now"] else "")
+              + (f"  사망 {info['died_now']}" if info["died_now"] else ""))
+        done = te or tr
+        if done:
+            print(describe(env, show_hidden))
+            print(f"\n종료: {env.termination.name}, tick {env.tick}, 누적 보상 {total:+.3f}  (Esc로 창 닫기)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", default=None, help="basic / empty (지정 안 하고 --seed만 주면 랜덤 지도)")
@@ -84,6 +160,8 @@ def main():
     ap.add_argument("--auto", action="store_true", help="규칙 정책으로 자동 실행")
     ap.add_argument("--every", type=int, default=10, help="--auto일 때 몇 tick마다 지도 출력")
     ap.add_argument("--hidden", action="store_true", help="숨김 정보 표시 (디버깅용)")
+    ap.add_argument("--gui", action="store_true", help="창으로 보기 (키보드 조작)")
+    ap.add_argument("--fps", type=int, default=8, help="--gui일 때 초당 화면 갱신 수")
     args = ap.parse_args()
 
     fixed = args.map if args.map else (None if args.seed is not None else "basic")
@@ -91,6 +169,9 @@ def main():
     env.reset(seed=args.seed if args.seed is not None else 0)
     print(f"[A* = {'임시(fallbacks)' if USING_FALLBACK_PLANNER else 'planner.py'}, "
           f"관측 = {'임시(fallbacks)' if USING_FALLBACK_OBS else 'observations.py'}]")
+    if args.gui:
+        run_gui(env, args.auto, args.fps, args.hidden)
+        return
     print(HELP if not args.auto else "")
     print(describe(env, args.hidden))
 
