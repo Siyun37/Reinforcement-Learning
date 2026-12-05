@@ -1,0 +1,136 @@
+"""
+play.py - 환경을 직접 조작하거나 간단한 규칙 정책으로 돌려보는 디버깅 도구 (담당: ②)
+
+    python play.py                     # 고정 지도 basic, 직접 조작
+    python play.py --map empty         # 빈 방
+    python play.py --seed 3            # 랜덤 생성 지도 (seed 3)
+    python play.py --auto --seed 3     # 간단한 규칙 정책으로 자동 실행
+    python play.py --auto --hidden     # 숨김 정보(생존자 유형, D)도 표시
+
+직접 조작 입력: 행동 번호(0~19) 또는 이름 (예: 7, MOVE_S, goto_b, cross). 같은 행동 여러 번은 "11*5".
+q 종료, h 도움말
+"""
+from __future__ import annotations
+
+import argparse
+
+from contracts import Action, SurvivorStatus, TaskKind
+from env import USING_FALLBACK_OBS, USING_FALLBACK_PLANNER, RescueEnv
+
+HELP = """행동 번호
+  0 GOTO_B   1 GOTO_EXIT1   2 GOTO_EXIT2
+  3 MOVE_N   4 MOVE_NE  5 MOVE_E  6 MOVE_SE  7 MOVE_S  8 MOVE_SW  9 MOVE_W  10 MOVE_NW
+  11 CROSS   12 REMOVE   13 DETOUR
+  14 SUPPORT_A   15 SUPPORT_B   16 RELEASE   17 REQUEST_A   18 REQUEST_B   19 WAIT
+지도 기호: R 로봇, A/B 생존자, # 벽, E 출구, 1~3 잔해 단계 ((y는 아래로 증가))
+"""
+
+
+def parse_action(text: str):
+    text = text.strip()
+    n = 1
+    if "*" in text:
+        text, k = text.split("*", 1)
+        n = int(k)
+    text = text.strip()
+    if text.isdigit():
+        return Action(int(text)), n
+    return Action[text.upper()], n
+
+
+def describe(env: RescueEnv, show_hidden: bool) -> str:
+    v = env.view
+    lines = [env.render()]
+    for name, s in zip("AB", v.survivors):
+        lines.append(f"  {name}: {s.status.name:<16} pos={s.pos}  직전 이동={s.last_outcome.name}")
+    t = v.task
+    if t.kind != TaskKind.NONE:
+        lines.append(f"  작업: {t.kind.name} {t.done}/{t.need} 대상={t.target}")
+    sp = v.support
+    if sp.requested:
+        lines.append(f"  지원: 대상={'AB'[sp.target]} 요청 후 {sp.elapsed} tick")
+    lines.append(f"  target_cell={v.target_cell}  우회 목록={sorted(v.excluded_cells)}  출구={v.exits}")
+    if show_hidden:
+        h = env._hidden_info()
+        lines.append(f"  [숨김] 유형={h['survivor_type']} D={h['support_delay']} B발견={h['b_discovered']}")
+    return "\n".join(lines)
+
+
+def rule_policy(env: RescueEnv) -> Action:
+    """아주 단순한 규칙: B 합류 → 가까운 출구. 앞이 잔해면 넘기(2단계 이하) 또는 제거."""
+    v = env.view
+    a, b = v.survivors
+    if v.task.kind == TaskKind.CROSS:
+        return Action.CROSS
+    tc = v.target_cell
+    if tc is not None and tc != v.robot_pos:
+        dx, dy = tc[0] - v.robot_pos[0], tc[1] - v.robot_pos[1]
+        stage = int(v.terrain["debris"][dy + 1, dx + 1]) if max(abs(dx), abs(dy)) == 1 else 0
+        if stage in (1, 2) and env.supported is None:
+            return Action.CROSS
+        if stage == 3:
+            return Action.REMOVE if abs(dx) + abs(dy) == 1 else Action.DETOUR
+    if b.status == SurvivorStatus.NOT_JOINED:
+        return Action.GOTO_B
+    rx, ry = v.robot_pos
+    d = [max(abs(e[0] - rx), abs(e[1] - ry)) for e in v.exits]
+    return Action.GOTO_EXIT1 if d[0] <= d[1] else Action.GOTO_EXIT2
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--map", default=None, help="basic / empty (지정 안 하고 --seed만 주면 랜덤 지도)")
+    ap.add_argument("--seed", type=int, default=None)
+    ap.add_argument("--auto", action="store_true", help="규칙 정책으로 자동 실행")
+    ap.add_argument("--every", type=int, default=10, help="--auto일 때 몇 tick마다 지도 출력")
+    ap.add_argument("--hidden", action="store_true", help="숨김 정보 표시 (디버깅용)")
+    args = ap.parse_args()
+
+    fixed = args.map if args.map else (None if args.seed is not None else "basic")
+    env = RescueEnv(fixed_map=fixed)
+    env.reset(seed=args.seed if args.seed is not None else 0)
+    print(f"[A* = {'임시(fallbacks)' if USING_FALLBACK_PLANNER else 'planner.py'}, "
+          f"관측 = {'임시(fallbacks)' if USING_FALLBACK_OBS else 'observations.py'}]")
+    print(HELP if not args.auto else "")
+    print(describe(env, args.hidden))
+
+    total = 0.0
+    done = False
+    while not done:
+        if args.auto:
+            actions = [(rule_policy(env), 1)]
+        else:
+            text = input("\n행동> ").strip()
+            if text in ("q", "quit", "exit"):
+                break
+            if text in ("h", "help", ""):
+                print(HELP)
+                continue
+            try:
+                actions = [parse_action(text)]
+            except (KeyError, ValueError):
+                print("알 수 없는 행동. h로 도움말")
+                continue
+        for action, n in actions:
+            for _ in range(n):
+                _, r, te, tr, info = env.step(action)
+                total += r
+                if not args.auto:
+                    mark = "" if info["action_valid"] else "  (무효)"
+                    print(f"tick {info['tick']}: {action.name}{mark}  보상 {r:+.3f}"
+                          + (f"  붕괴 {info['collapsed_cells']}" if info["collapsed_cells"] else "")
+                          + (f"  구조 {info['rescued_now']}" if info["rescued_now"] else "")
+                          + (f"  사망 {info['died_now']}" if info["died_now"] else ""))
+                done = te or tr
+                if done:
+                    break
+            if done:
+                break
+        if not args.auto or done or env.tick % args.every == 0:
+            print(describe(env, args.hidden))
+
+    print(f"\n종료: {env.termination.name}, tick {env.tick}, 누적 보상 {total:+.3f}")
+
+
+if __name__ == "__main__":
+    main()
