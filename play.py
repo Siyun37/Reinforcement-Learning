@@ -142,7 +142,7 @@ def run_gui(env: RescueEnv, auto: bool, fps: int, show_hidden: bool) -> None:
                 mpl.rcParams[k] = []
     print(GUI_HELP)
     total, paused, done = 0.0, False, False
-    hold = fps * 2                                  # 시작 화면 2초 유지 후 자동 재생
+    hold = fps * 2 if auto else 0                   # 자동 모드: 시작 화면 2초 유지 후 재생
     last = "시작"
     while True:
         frame = labeled_frame(env, show_hidden)
