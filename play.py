@@ -98,7 +98,7 @@ GUI_HELP = """[창 조작 키]  (창을 클릭해서 선택한 뒤 누르기)
   잔해      f = 넘기,  r = 제거,  t = 우회
   부축      j = A 부축,  k = B 부축,  l = 내려놓기
   지원 요청  n = A,  m = B
-  p = 자동(규칙 정책) 켜기/끄기,  space = 재생/일시정지(자동일 때, 일시정지로 시작),  Esc = 종료
+  p = 자동(규칙 정책) 켜기/끄기,  space = 일시정지/재생(자동일 때, 2초 뒤 자동 시작),  Esc = 종료
 범례: 주황 고리 + R = 로봇 / 파랑 + A = 생존자 A / 청록 + B = 생존자 B / 갈색 잔해(진할수록 높은 단계) / 초록 출구 /
       노란 테두리 3×3 시야 / 빨간 점 경고 / (--hidden) 빨간 테두리 위험도"""
 
@@ -141,13 +141,14 @@ def run_gui(env: RescueEnv, auto: bool, fps: int, show_hidden: bool) -> None:
             if k.startswith("keymap."):
                 mpl.rcParams[k] = []
     print(GUI_HELP)
-    total, paused, done = 0.0, auto, False          # 자동 모드는 일시정지로 시작 (space로 재생)
+    total, paused, done = 0.0, False, False
+    hold = fps * 2                                  # 시작 화면 2초 유지 후 자동 재생
     last = "시작"
     while True:
         frame = labeled_frame(env, show_hidden)
         a, b = env.survivors
         cap = (f"tick {env.tick} | {last} | A:{a.status.name} B:{b.status.name} | 보상 {total:+.2f}"
-               + (" | 자동" if auto else "") + (" | 일시정지 (space로 재생)" if paused else "")
+               + (" | 자동" if auto else "") + (" | 일시정지 (space로 재생)" if paused else "") + (" | 곧 시작" if hold > 0 and auto else "")
                + (f" | 종료: {env.termination.name}" if done else ""))
         if not viewer.show(frame, cap):
             break
@@ -163,6 +164,9 @@ def run_gui(env: RescueEnv, auto: bool, fps: int, show_hidden: bool) -> None:
             elif k in GUI_KEYS and not done:
                 action = GUI_KEYS[k]
         if done:
+            continue
+        if hold > 0:
+            hold -= 1
             continue
         if action is None and auto and not paused:
             action = rule_policy(env)
