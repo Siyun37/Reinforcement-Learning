@@ -181,11 +181,18 @@ def main():
         if args.auto:
             actions = [(rule_policy(env), 1)]
         else:
-            text = input("\n행동> ").strip()
+            try:
+                text = input("\n행동 (번호/이름, h 도움말, q 종료)> ").strip()
+            except EOFError:                    # 입력을 받을 수 없는 환경 (파이프, Claude의 ! 실행 등)
+                print("입력을 받을 수 없는 환경입니다. 터미널에서 직접 실행하거나 --auto / --gui를 쓰세요.")
+                break
             if text in ("q", "quit", "exit"):
                 break
-            if text in ("h", "help", ""):
+            if text in ("h", "help"):
                 print(HELP)
+                continue
+            if not text:
+                print("행동 번호(예: 0, 5, 11)나 이름(예: goto_b, move_e, cross)을 입력하세요. 11*5 = 5번 반복")
                 continue
             try:
                 actions = [parse_action(text)]
