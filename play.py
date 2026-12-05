@@ -134,6 +134,12 @@ def run_gui(env: RescueEnv, auto: bool, fps: int, show_hidden: bool) -> None:
     from viz import Viewer
 
     viewer = Viewer(title="RescueEnv", fps=fps)
+    if viewer.backend == "matplotlib":
+        # matplotlib 기본 단축키(q 닫기, s 저장, f 전체화면, p 이동, g 격자 ...)가 조작 키와 겹치므로 끈다
+        import matplotlib as mpl
+        for k in list(mpl.rcParams):
+            if k.startswith("keymap."):
+                mpl.rcParams[k] = []
     print(GUI_HELP)
     total, paused, done = 0.0, auto, False          # 자동 모드는 일시정지로 시작 (space로 재생)
     last = "시작"
