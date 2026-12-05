@@ -8,6 +8,7 @@ play.py - 환경을 직접 조작하거나 간단한 규칙 정책으로 돌려�
     python play.py --auto --hidden     # 숨김 정보(생존자 유형, D, 위험도)도 표시
     python play.py --gui               # 창에서 키보드로 조작
     python play.py --gui --auto        # 규칙 정책 자동 실행을 애니메이션으로
+    python play.py --gif out.gif --seed 0   # 규칙 정책 에피소드 하나를 GIF로 저장
 
 직접 조작 입력: 행동 번호(0~19) 또는 이름 (예: 7, MOVE_S, goto_b, cross). 같은 행동 여러 번은 "11*5".
 q 종료, h 도움말
@@ -153,6 +154,36 @@ def run_gui(env: RescueEnv, auto: bool, fps: int, show_hidden: bool) -> None:
             print(f"\n종료: {env.termination.name}, tick {env.tick}, 누적 보상 {total:+.3f}  (Esc로 창 닫기)")
 
 
+def save_episode_gif(env: RescueEnv, path: str, fps: int, show_hidden: bool) -> None:
+    """규칙 정책으로 에피소드 하나를 돌려 GIF로 저장 (아래쪽 줄에 tick·행동·상태 표시)."""
+    from PIL import Image, ImageDraw
+    from viz import render_rgb
+
+    def frame(last: str) -> Image.Image:
+        img = Image.fromarray(render_rgb(env.world, robot_pos=env.robot_pos,
+                                         tick=max(env.tick, 1), show_risk=show_hidden))
+        bar = Image.new("RGB", (img.width, 44), (250, 250, 250))
+        d = ImageDraw.Draw(bar)
+        a, b = env.survivors
+        d.text((8, 4), f"tick {env.tick}   action {last}", fill=(0, 0, 0))
+        d.text((8, 24), f"A: {a.status.name} ({a.type})   B: {b.status.name} ({b.type})", fill=(0, 0, 0))
+        out = Image.new("RGB", (img.width, img.height + bar.height))
+        out.paste(img, (0, 0))
+        out.paste(bar, (0, img.height))
+        return out
+
+    frames = [frame("start")]
+    done = False
+    while not done:
+        action = rule_policy(env)
+        _, _, te, tr, info = env.step(action)
+        frames.append(frame(action.name + ("" if info["action_valid"] else " (invalid)")))
+        done = te or tr
+    frames += [frames[-1]] * fps * 2                  # 마지막 장면 2초 유지
+    frames[0].save(path, save_all=True, append_images=frames[1:], duration=int(1000 / fps), loop=0)
+    print(f"저장: {path}  ({len(frames)} 프레임, 종료 {env.termination.name}, tick {env.tick})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--map", default=None, help="basic / empty (지정 안 하고 --seed만 주면 랜덤 지도)")
@@ -161,7 +192,8 @@ def main():
     ap.add_argument("--every", type=int, default=10, help="--auto일 때 몇 tick마다 지도 출력")
     ap.add_argument("--hidden", action="store_true", help="숨김 정보 표시 (디버깅용)")
     ap.add_argument("--gui", action="store_true", help="창으로 보기 (키보드 조작)")
-    ap.add_argument("--fps", type=int, default=8, help="--gui일 때 초당 화면 갱신 수")
+    ap.add_argument("--fps", type=int, default=8, help="--gui / --gif 초당 프레임 수")
+    ap.add_argument("--gif", type=str, default=None, help="규칙 정책 에피소드를 GIF로 저장할 경로")
     args = ap.parse_args()
 
     fixed = args.map if args.map else (None if args.seed is not None else "basic")
@@ -169,6 +201,9 @@ def main():
     env.reset(seed=args.seed if args.seed is not None else 0)
     print(f"[A* = {'임시(fallbacks)' if USING_FALLBACK_PLANNER else 'planner.py'}, "
           f"관측 = {'임시(fallbacks)' if USING_FALLBACK_OBS else 'observations.py'}]")
+    if args.gif:
+        save_episode_gif(env, args.gif, args.fps, args.hidden)
+        return
     if args.gui:
         run_gui(env, args.auto, args.fps, args.hidden)
         return
