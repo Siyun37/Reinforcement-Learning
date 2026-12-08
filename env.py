@@ -170,6 +170,9 @@ class RescueEnv:
             protected.append(b.pos)
         collapsed = set(advance_hazards(world, self.tick, protected))
         info.collapsed_cells = sorted(collapsed)
+        for c in sorted(collapsed):
+            info.events.append({"type": "debris_created", "cell": c,
+                                "after": int(world.debris[c[1], c[0]])})
         for c in collapsed:
             self.removal_progress.pop(c, None)
         for i, s in enumerate(self.survivors):
@@ -182,16 +185,39 @@ class RescueEnv:
             self.termination = TerminationReason.ROBOT_DEAD
         else:
             # 3. 행동 실행
+            old_supported = self.supported
+            remove_target = self.target_cell
+            old_stage = (int(world.debris[remove_target[1], remove_target[0]])
+                         if remove_target is not None else 0)
             valid, requested_now = self._execute(action, collapsed)
             info.action_valid = valid
+            if requested_now:
+                info.events.append({"type": "support_requested", "survivor": self.support.target})
+            if old_supported != self.supported:
+                info.events.append({"type": "support_transition", "before": old_supported,
+                                    "after": self.supported})
+            if action == Action.REMOVE and valid and remove_target is not None:
+                stage = int(world.debris[remove_target[1], remove_target[0]])
+                if stage != old_stage:
+                    info.events.append({"type": "debris_removed", "cell": remove_target,
+                                        "before": old_stage, "after": stage})
             self._update_b_discovery()
             movement.survivors_follow(self)
 
             # 4. 지원팀
-            rescued_now += support.advance(self)
+            was_arrived = self.support.arrived
+            handed_over = support.advance(self)
+            if self.support.arrived and not was_arrived:
+                info.events.append({"type": "support_arrived", "survivor": self.support.target})
+            for i in handed_over:
+                info.events.append({"type": "handoff_rescue", "survivor": i})
+            rescued_now += handed_over
 
             # 5. 구조·시한·종료
-            rescued_now += self._check_exit_rescue()
+            exit_rescues = self._check_exit_rescue()
+            for i in exit_rescues:
+                info.events.append({"type": "exit_rescue", "survivor": i})
+            rescued_now += exit_rescues
             for i in rescued_now:
                 self._rescue(i)
             if self.tick == cfg.severe_deadline:
@@ -364,6 +390,9 @@ class RescueEnv:
             "support_delay": int(self.world.support_delay),
             "b_discovered": self.b_discovered,
             "robot_alive": self.robot_alive,
+            "risk_snapshot": self.world.risk.tolist(),
+            "rescue_ticks": [s.rescue_tick for s in self.survivors],
+            "death_causes": [s.death_cause.name for s in self.survivors],
         }
 
     # ----------------------------------------------------------------- 디버그
