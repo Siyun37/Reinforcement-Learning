@@ -1,0 +1,8 @@
+# Tested runtime for ③ training/evaluation (Python 3.12, CPU on macOS arm64).
+numpy==2.5.5
+pytest==9.2.0
+torch==2.15.0
+gymnasium==1.4.0
+stable-baselines3==2.9.2
+sb3-contrib==2.9.2
+# Original optional map GUI dependencies remain in requirements.txt.

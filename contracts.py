@@ -272,6 +272,7 @@ class StepInfo:
     rescued_now: list = field(default_factory=list)     # 이번 tick 구조된 생존자 번호
     died_now: list = field(default_factory=list)        # [(생존자 번호, DeathCause)]
     hidden: dict = field(default_factory=dict)          # {"survivor_type", "risk_snapshot", ...}
+    events: list = field(default_factory=list)         # 분석 전용 이벤트, 정책 입력에서 제외
 
     def as_dict(self) -> dict:
         return {
@@ -284,6 +285,7 @@ class StepInfo:
             "rescued_now": list(self.rescued_now),
             "died_now": [(s, c.name) for s, c in self.died_now],
             "hidden": dict(self.hidden),
+            "events": list(self.events),
         }
 
 
