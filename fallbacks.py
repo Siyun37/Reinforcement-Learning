@@ -40,9 +40,10 @@ def _known_map(view: PublicView):
     return walls, debris
 
 
-def plan_next_cell(view: PublicView, goal_pos: tuple, excluded_cells) -> Optional[tuple]:
+def plan_next_cell(view: PublicView, goal_pos: tuple, excluded_cells, *, observed_walls=()) -> Optional[tuple]:
     h, w = view.grid_shape
     walls, debris = _known_map(view)
+    walls.update(observed_walls)
     excluded = set(excluded_cells or ())
     start, goal = tuple(view.robot_pos), tuple(goal_pos)
     if start == goal:

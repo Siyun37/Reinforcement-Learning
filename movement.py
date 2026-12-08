@@ -82,7 +82,7 @@ def direct_move(env: "RescueEnv", action: Action) -> bool:
 
 def goto(env: "RescueEnv", goal: Goal) -> bool:
     """목표를 설정하고 A*가 제안한 다음 칸으로 한 칸 이동."""
-    from env import NavMode, plan_next_cell
+    from env import NavMode
 
     if goal != env.goal:
         env.excluded.clear()            # 목표를 바꾸면 우회 목록 해제
@@ -92,7 +92,7 @@ def goto(env: "RescueEnv", goal: Goal) -> bool:
     if gp is None or gp == env.robot_pos:
         return False
     view = env._build_view()            # 이번 tick 지형 기준으로 다시 계획
-    nxt = plan_next_cell(view, gp, frozenset(env.excluded))
+    nxt = view.target_cell
     if nxt is None:
         return False
     d = (nxt[0] - env.robot_pos[0], nxt[1] - env.robot_pos[1])

@@ -37,6 +37,7 @@ def evaluate_policy(policy, seeds, output=None, *, label='policy', tick_logs=Tru
         raise ValueError('At least one scenario is required')
     out = Path(output) if output is not None else None
     env = RescueGymEnv(fixed_map=fixed_map,
+                       plan_without_debris=getattr(policy, 'plan_without_debris', False),
                        log_path=out / 'ticks.jsonl.gz' if out and tick_logs else None)
     rows = []
     try:

@@ -17,8 +17,9 @@ TRAIN_SEED_MAX = 1_000_000_000
 class RescueGymEnv(gym.Env):
     metadata = {'render_modes': ['ansi'], 'render_fps': 10}
 
-    def __init__(self, *, config=None, fixed_map=None, log_path=None, render_mode=None):
-        kwargs = {'fixed_map': fixed_map}
+    def __init__(self, *, config=None, fixed_map=None, log_path=None, render_mode=None,
+                 plan_without_debris=False):
+        kwargs = {'fixed_map': fixed_map, 'plan_without_debris': plan_without_debris}
         if config is not None:
             kwargs['config'] = config
         self.core = RescueEnv(**kwargs)

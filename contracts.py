@@ -151,6 +151,7 @@ class EnvConfig:
     time_cost_per_tick: float = 1.0 / 300.0
     request_cost: float = 1.0
     gamma: float = 0.999                # 학습 쪽 참고값 (env는 사용하지 않음)
+    b_join_reward: float = 0.0          # 학습 실험용 최초 합류 보상
 
     def move_prob(self, survivor_type: str, supported: bool) -> float:
         probs = self.move_prob_severe if survivor_type == "severe" else self.move_prob_light
@@ -267,7 +268,7 @@ class StepInfo:
     action: int
     action_valid: bool
     termination: TerminationReason = TerminationReason.NONE
-    reward_terms: dict = field(default_factory=dict)   # {"rescue", "bonus", "time", "request"}
+    reward_terms: dict = field(default_factory=dict)
     collapsed_cells: list = field(default_factory=list)
     rescued_now: list = field(default_factory=list)     # 이번 tick 구조된 생존자 번호
     died_now: list = field(default_factory=list)        # [(생존자 번호, DeathCause)]

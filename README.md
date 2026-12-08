@@ -29,3 +29,12 @@ python viz.py --seed 0                # 지도와 붕괴 진행을 창으로 보
 python visibility.py --seed 0         # 시작 시 로봇이 받는 정보 출력
 python generation.py --n 300          # 생성 통계
 ```
+
+## Request cost 1 experiment
+
+Both runs use observed-wall memory in A*, a one-time B join reward of +1, and a support request cost of 1. Evaluate every 25,000 training ticks on the same 50 validation scenarios.
+
+~~~powershell
+python train.py --kind ppo --seed 1 --timesteps 100000 --eval-freq 25000 --eval-limit 50 --device cpu --no-tick-log --b-join-reward 1 --request-cost 1 --output runs/ppo-cost1
+python train.py --kind stack --stack 8 --seed 1 --timesteps 100000 --eval-freq 25000 --eval-limit 50 --device cpu --no-tick-log --b-join-reward 1 --request-cost 1 --output runs/stack-cost1
+~~~

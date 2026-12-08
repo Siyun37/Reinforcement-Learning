@@ -1,4 +1,4 @@
-"""Stateless robot A*: only current PublicView terrain, bounds and exclusions.
+"""Robot A* using public terrain, optionally including previously observed walls.
 
 Unknown cells cost 1. The returned adjacent cell is a suggestion, never an
 instruction to cross/remove/detour. No persistent terrain map is maintained.
@@ -26,13 +26,14 @@ def known_terrain(view: PublicView) -> tuple[set, dict]:
     return walls, debris
 
 
-def plan_next_cell(view: PublicView, goal_pos: tuple, excluded_cells) -> tuple | None:
+def plan_next_cell(view: PublicView, goal_pos: tuple, excluded_cells, *, observed_walls=()) -> tuple | None:
     h, w = view.grid_shape
     start = tuple(view.robot_pos)
     if goal_pos is None:
         return None
     goal = tuple(goal_pos)
     walls, debris = known_terrain(view)
+    walls.update(observed_walls)
     excluded = set(excluded_cells or ())
 
     def wall(p):

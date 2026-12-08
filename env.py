@@ -16,7 +16,7 @@ step() 내부 처리 순서 (문서 7장)
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
 import numpy as np
@@ -97,8 +97,10 @@ class RescueEnv:
     """
 
     def __init__(self, config: EnvConfig = DEFAULT_CONFIG, gen_config: GenConfig | None = None,
-                 fixed_map: str | None = None, seed: int | None = None):
+                 fixed_map: str | None = None, seed: int | None = None,
+                 plan_without_debris: bool = False):
         self.cfg = config
+        self.plan_without_debris = plan_without_debris
         self.gen_cfg = gen_config or GenConfig(max_tick=config.max_tick)
         self.fixed_map = fixed_map
         self._seed_rng = np.random.default_rng(seed)
@@ -135,6 +137,7 @@ class RescueEnv:
         self.nav_mode = NavMode.NONE
         self.last_dir: Optional[tuple] = None
         self.excluded: set = set()                  # 우회 목록
+        self.observed_walls: set = set()
         self.support = support.SupportState()
         self.requests_used = 0
         self.termination = TerminationReason.NONE
@@ -162,6 +165,7 @@ class RescueEnv:
         info = StepInfo(tick=self.tick, action=int(action), action_valid=True)
         rescued_now: list = []
         requested_now = False
+        b_joined_now = False
 
         # 1. 위험도·붕괴
         protected = []
@@ -201,7 +205,9 @@ class RescueEnv:
                 if stage != old_stage:
                     info.events.append({"type": "debris_removed", "cell": remove_target,
                                         "before": old_stage, "after": stage})
-            self._update_b_discovery()
+            b_joined_now = self._update_b_discovery()
+            if b_joined_now:
+                info.events.append({"type": "b_joined"})
             movement.survivors_follow(self)
 
             # 4. 지원팀
@@ -235,7 +241,8 @@ class RescueEnv:
 
         # 6. 보상·관측
         n_rescued = sum(s.status == SurvivorStatus.RESCUED for s in self.survivors)
-        reward, terms = rewards.compute_reward(cfg, len(rescued_now), n_rescued, requested_now)
+        reward, terms = rewards.compute_reward(cfg, len(rescued_now), n_rescued, requested_now,
+                                               b_joined_now=b_joined_now)
         self.episode_return += reward
         info.reward_terms = terms
         info.rescued_now = list(rescued_now)
@@ -285,15 +292,17 @@ class RescueEnv:
         return True, False              # WAIT
 
     # ------------------------------------------------------------ 상태 헬퍼
-    def _update_b_discovery(self) -> None:
+    def _update_b_discovery(self) -> bool:
         b = self.survivors[SURVIVOR_B]
         if b.status != SurvivorStatus.NOT_JOINED:
-            return
+            return False
         if not self.b_discovered and b.pos in visible_cells(self.world, self.robot_pos):
             self.b_discovered = True
         if b.pos == self.robot_pos:                     # 합류: 같은 칸
             self.b_discovered = True
             b.status = SurvivorStatus.ACCOMPANYING
+            return True
+        return False
 
     def _check_exit_rescue(self) -> list:
         out = []
@@ -361,6 +370,10 @@ class RescueEnv:
             target_cell=None,
             excluded_cells=frozenset(self.excluded),
         )
+        if self.plan_without_debris:
+            rx, ry = self.robot_pos
+            for row, col in zip(*np.nonzero(view.terrain["wall"])):
+                self.observed_walls.add((rx + int(col) - 1, ry + int(row) - 1))
         self.target_cell = self._compute_target_cell(view)
         view.target_cell = self.target_cell
         return view
@@ -370,10 +383,15 @@ class RescueEnv:
         넘는 중에는 취소하면 돌아갈 원래 칸 (contracts 확정 (3))."""
         if self.task is not None and self.task.kind == TaskKind.CROSS:
             return self.task.origin
-        if self.nav_mode == NavMode.GOAL:
+        if self.nav_mode == NavMode.GOAL or self.plan_without_debris:
             gp = self.goal_pos(self.goal)
             if gp is None or gp == self.robot_pos:
                 return None
+            if self.plan_without_debris:
+                # Keep the real debris in PPO's view and pass a separate view to A*.
+                terrain = {**view.terrain, "debris": np.zeros_like(view.terrain["debris"])}
+                view = replace(view, terrain=terrain)
+                return plan_next_cell(view, gp, view.excluded_cells, observed_walls=self.observed_walls)
             return plan_next_cell(view, gp, view.excluded_cells)
         if self.nav_mode == NavMode.DIRECT and self.last_dir is not None:
             x, y = self.robot_pos[0] + self.last_dir[0], self.robot_pos[1] + self.last_dir[1]

@@ -81,6 +81,7 @@ class EpisodeAnalysis:
         self.handoffs = []
         self.rescue_ticks = [None, None]
         self.invalid_actions = 0
+        self.b_join_tick = None
 
     def update(self, reward, info):
         self.episode_return += float(reward)
@@ -93,6 +94,8 @@ class EpisodeAnalysis:
                 self.arrivals.append(item)
             if event['type'] == 'handoff_rescue':
                 self.handoffs.append(item)
+            if event['type'] == 'b_joined':
+                self.b_join_tick = info['tick']
         for i in info['rescued_now']:
             self.rescue_ticks[i] = info['tick']
 
@@ -104,6 +107,7 @@ class EpisodeAnalysis:
                     requests=len(self.requests), request_events=self.requests,
                     arrival_events=self.arrivals, handoff_events=self.handoffs,
                     handoff_rescues=len(self.handoffs), rescue_ticks=self.rescue_ticks,
+                    b_join_tick=self.b_join_tick,
                     termination=info['termination'], terminated=terminated, truncated=truncated,
                     survivor_status=statuses, survivor_type=info['hidden']['survivor_type'],
                     support_delay=info['hidden']['support_delay'], invalid_actions=self.invalid_actions)

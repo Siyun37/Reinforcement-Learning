@@ -24,7 +24,7 @@ CORRIDOR = ['#######', '#A3.B.E', '#######']
 def corridor_env(adapter=False, **kwargs):
     world = from_ascii(CORRIDOR, survivor_type=('light', 'light'), support_delay=2)
     world.rng.move_u[:] = 0
-    env = RescueGymEnv(**kwargs) if adapter else RescueEnv()
+    env = RescueGymEnv(**kwargs) if adapter else RescueEnv(**kwargs)
     env.reset(seed=7, options={'world': world})
     return env
 
@@ -56,6 +56,30 @@ def test_stage3_corridor_direct_target_and_remove():
         env.step(Action.REMOVE)
     env.step(Action.MOVE_E)
     assert env.robot_pos == (2, 1) and env.world.debris[1, 2] == 0
+
+
+def test_wall_only_route_leaves_debris_to_ppo():
+    import torch
+    from models import available_actions
+
+    env = corridor_env(plan_without_debris=True)
+    assert not available_actions(torch.as_tensor(encode_observation(env.view)))[Action.MOVE_E]
+    env.step(Action.GOTO_B)
+    assert env.robot_pos == (1, 1)
+    assert env.target_cell == (2, 1)
+    assert env.view.terrain['debris'][1, 2] == 3
+    mask = available_actions(torch.as_tensor(encode_observation(env.view)))
+    assert mask[Action.REMOVE] and mask[Action.DETOUR]
+    assert not mask[Action.CROSS] and not mask[Action.GOTO_B] and not mask[Action.MOVE_E]
+    for _ in range(4):
+        *_, info = env.step(Action.REMOVE)
+        assert info['action_valid']
+    assert available_actions(torch.as_tensor(encode_observation(env.view)))[Action.CROSS]
+
+    *_, info = env.step(Action.DETOUR)
+    assert info['action_valid']
+    assert (2, 1) in env.excluded and env.target_cell is None
+    assert available_actions(torch.as_tensor(encode_observation(env.view)))[Action.MOVE_E]
 
 
 def test_planner_visibility_exclusions_costs_and_corners():
@@ -187,6 +211,50 @@ def test_training_checkpoint_inference_and_memory_reset(kind, tmp_path):
     for name, tensor in model.policy.state_dict().items():
         assert torch.equal(tensor, repeated.policy.state_dict()[name]), name
     duplicate.close()
+
+
+@pytest.mark.parametrize('kind', ['ppo', 'stack', 'recurrent'])
+def test_public_action_mask_blocks_logged_failure_modes(kind, tmp_path):
+    import torch
+    from models import ModelPolicy, available_actions, load_model, make_model
+    from stable_baselines3.common.vec_env import DummyVecEnv
+
+    torch.set_num_threads(1)
+    env = RescueGymEnv(fixed_map='empty')
+    vec = DummyVecEnv([lambda: FrameStack(env, 8) if kind == 'stack' else env])
+    try:
+        model = make_model(kind, vec)
+        with torch.no_grad():
+            head = model.policy.action_net
+            head.weight.zero_()
+            head.bias.zero_()
+            head.bias[[Action.REQUEST_B, Action.SUPPORT_B, Action.RELEASE]] = 100
+            head.bias[Action.REQUEST_A] = 90
+            head.bias[Action.WAIT] = 80
+        path = tmp_path / 'masked.zip'
+        model.save(path)
+        runner = ModelPolicy(load_model(path, kind), kind)
+        obs, _ = env.reset(seed=0)
+        assert runner.act(obs) == Action.REQUEST_A
+        policy_obs = np.concatenate(runner.frames) if kind == 'stack' else obs
+        batch = torch.as_tensor(policy_obs).unsqueeze(0)
+        expected = torch.tensor([Action.REQUEST_A])
+        recurrent_args = (model._last_lstm_states, torch.ones(1)) if kind == 'recurrent' else ()
+        with torch.no_grad():
+            sampled = model.policy(batch, *recurrent_args)[0]
+            _, log_prob, _ = model.policy.evaluate_actions(batch, expected, *recurrent_args)
+        assert torch.equal(sampled, expected)
+        assert log_prob.item() > -.01
+        obs, _, _, _, info = env.step(Action.REQUEST_A)
+        assert info['action_valid']
+        assert runner.act(obs) == Action.WAIT
+        for _ in range(51):
+            obs, _, _, _, _ = env.step(Action.WAIT)
+        mask = available_actions(torch.as_tensor(obs))
+        assert not mask[Action.REQUEST_A] and not mask[Action.REQUEST_B]
+        assert runner.act(obs) == Action.WAIT
+    finally:
+        vec.close()
 
 
 def test_seed_aggregate_ci_and_no_mixing_runs(tmp_path):

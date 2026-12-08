@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.metadata
+import math
 from pathlib import Path
 
 import torch
@@ -10,10 +11,11 @@ from stable_baselines3.common.callbacks import BaseCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv
 
+from contracts import EnvConfig
 from episode_logging import write_json
 from evaluate import evaluate_policy
 from gym_env import FrameStack, RescueGymEnv, TRAIN_SEED_MAX
-from models import ModelPolicy, make_model
+from models import ACTION_MASK_VERSION, ModelPolicy, make_model
 from observations import OBS_DIM, OBS_VERSION
 from scenarios import load_seeds, seed_digest
 
@@ -77,9 +79,15 @@ def main():
     parser.add_argument('--eval-freq', type=int, default=100_000)
     parser.add_argument('--eval-limit', type=int, help='Smoke only; default is full validation 500')
     parser.add_argument('--no-tick-log', action='store_true')
+    parser.add_argument('--b-join-reward', type=float, default=0.0,
+                        help='Training-only reward for first joining B')
+    parser.add_argument('--request-cost', type=float, default=EnvConfig().request_cost,
+                        help='Training-only cost of one accepted support request')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--device', default='cpu')
     args = parser.parse_args()
+    if any(not math.isfinite(value) or value < 0 for value in (args.b_join_reward, args.request_cost)):
+        parser.error('Reward and request cost must be finite and nonnegative')
     if not 0 <= args.seed < TRAIN_SEED_MAX:
         parser.error('Training seed must be in [0, 1000000000)')
     if min(args.timesteps, args.n_steps, args.batch_size, args.epochs, args.eval_freq, args.stack) < 1:
@@ -100,7 +108,9 @@ def main():
         seeds = seeds[:args.eval_limit]
 
     def factory():
-        env = RescueGymEnv(log_path=None if args.no_tick_log else args.output / 'training_ticks.jsonl.gz')
+        env = RescueGymEnv(plan_without_debris=True,
+                           config=EnvConfig(b_join_reward=args.b_join_reward, request_cost=args.request_cost),
+                           log_path=None if args.no_tick_log else args.output / 'training_ticks.jsonl.gz')
         if args.kind == 'stack':
             env = FrameStack(env, args.stack)
         return Monitor(env)
@@ -110,7 +120,8 @@ def main():
     try:
         model = make_model(args.kind, vec, seed=args.seed, n_steps=args.n_steps,
                            batch_size=args.batch_size, n_epochs=args.epochs, device=args.device)
-        metadata = dict(**vars(args), observation_version=OBS_VERSION, base_observation_dim=OBS_DIM,
+        metadata = dict(**vars(args), observation_version=OBS_VERSION, action_mask_version=ACTION_MASK_VERSION,
+                        base_observation_dim=OBS_DIM,
                         input_dim=OBS_DIM * (args.stack if args.kind == 'stack' else 1),
                         trainable_parameters=sum(p.numel() for p in model.policy.parameters() if p.requires_grad),
                         gamma=model.gamma, encoder=[128, 128], activation='Tanh', shared_encoder=True,
