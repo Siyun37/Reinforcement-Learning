@@ -270,14 +270,15 @@ class Viewer:
 # ---------------------------------------------------------------------------
 # 데모: 지도 생성 + 600 tick 붕괴 진행을 창으로 보기
 # ---------------------------------------------------------------------------
-def _demo(seed: int, fps: int, cell: int, backend: str | None) -> None:
+def _demo(seed: int, fps: int, cell: int, backend: str | None, level: int = 3) -> None:
+    from curriculum import curriculum_config
     from generation import generate_scenario
     from hazards import advance_hazards
 
     viewer = Viewer(fps=fps, backend=backend)
     show_risk, paused = True, False
     while True:
-        world = generate_scenario(seed=seed)
+        world = generate_scenario(curriculum_config(level), seed=seed)
         robot = tuple(world.start)
         protected = [tuple(world.survivor_pos[1])]
         t, collapses = 0, 0
@@ -290,7 +291,7 @@ def _demo(seed: int, fps: int, cell: int, backend: str | None) -> None:
                 t += 1
                 collapses += len(advance_hazards(world, t, protected))
             frame = render_rgb(world, robot_pos=robot, tick=max(t, 1), cell=cell, show_risk=show_risk)
-            cap = f"seed {seed} | tick {t}/{world.rng.max_tick} | 붕괴 {collapses}" + (" | 일시정지" if paused else "")
+            cap = f"단계 {level} | seed {seed} | tick {t}/{world.rng.max_tick} | 붕괴 {collapses}" + (" | 일시정지" if paused else "")
             if not viewer.show(frame, cap):
                 return
             for k in viewer.keys:
@@ -317,13 +318,15 @@ if __name__ == "__main__":
     ap.add_argument("--fps", type=int, default=15)
     ap.add_argument("--cell", type=int, default=36, help="칸 하나의 픽셀 크기")
     ap.add_argument("--backend", choices=["pygame", "matplotlib"], default=None)
+    ap.add_argument("--level", type=int, default=3, help="curriculum 단계 0~3 (3 = 문서 설정)")
     ap.add_argument("--ascii", action="store_true", help="창 없이 글자로만 출력")
     ap.add_argument("--png", type=str, default=None, help="창 대신 PNG로 저장")
     args = ap.parse_args()
 
     if args.ascii or args.png:
+        from curriculum import curriculum_config
         from generation import generate_scenario
-        wd = generate_scenario(seed=args.seed)
+        wd = generate_scenario(curriculum_config(args.level), seed=args.seed)
         if args.ascii:
             print(render_ascii(wd))
             print()
@@ -332,4 +335,4 @@ if __name__ == "__main__":
             save_png(render_rgb(wd, robot_pos=wd.start, tick=1, cell=args.cell), args.png)
             print(f"저장: {args.png}")
     else:
-        _demo(args.seed, args.fps, args.cell, args.backend)
+        _demo(args.seed, args.fps, args.cell, args.backend, args.level)

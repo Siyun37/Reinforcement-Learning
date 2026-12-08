@@ -169,5 +169,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="에피소드 시작 시 로봇이 받는 정보 출력")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--verbose", action="store_true", help="채널별 0/1 값도 출력")
+    ap.add_argument("--level", type=int, default=3, help="curriculum 단계 0~3 (3 = 문서 설정)")
     args = ap.parse_args()
-    print(describe_start(generate_scenario(seed=args.seed), verbose=args.verbose))
+    from curriculum import curriculum_config
+    print(describe_start(generate_scenario(curriculum_config(args.level), seed=args.seed), verbose=args.verbose))

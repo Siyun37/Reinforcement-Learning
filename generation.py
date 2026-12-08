@@ -12,6 +12,7 @@ generation.py - 시나리오 생성 (담당: ①)
 - 초기 위험도: 안전 칸 = 시작점 맨해튼 거리 2칸 이내 + 나머지
   위험도 2: 3구역 × 2칸 (시작점에서 5칸 이상), 위험도 1: 위험도 2 주변 16칸 + 분산 8칸
   잔해 칸은 위험 칸 후보에서 제외
+- 출구 중심 3×3은 초기 잔해도, 위험도도 두지 않음 → 끝까지 잔해가 생기지 않음 (GenConfig.exit_clear_radius)
 
 사용
     from generation import generate_scenario, GenConfig
@@ -52,6 +53,8 @@ class GenConfig:
     # 생존자·지원
     severe_prob: float = 0.3
     min_ab_distance: int = 1              # A-B 최소 이동 칸 수 (문서: 랜덤)
+    max_ab_distance: int | None = None    # A-B 최대 이동 칸 수 (None = 제한 없음, curriculum용)
+    max_exit_distance: int | None = None  # A와 B 각각 가장 가까운 출구까지 최대 이동 칸 수 (curriculum용)
     support_delay_range: tuple = (30, 50)
 
     # 잔해
@@ -61,6 +64,7 @@ class GenConfig:
     cluster_fraction: float = 0.75        # 잔해 중 군집에 배치하는 비율 (나머지는 단독 잔해)
     min_center_spacing: int = 3
     debris_protect_radius: int = 1        # 시작점 주변 보호 구역 (체비쇼프). 0이면 시작 칸만
+    exit_clear_radius: int = 1            # 출구 중심 이 체비쇼프 거리 이내(1 → 3×3)는 잔해·위험도 0. -1이면 해제
     # 시작점에서의 이동 칸 수별 단계 확률 (1, 2, 3단계)
     stage_table: tuple = (
         (4, (0.80, 0.20, 0.00)),
@@ -161,15 +165,38 @@ def _interior_floor_cells(wall: np.ndarray, exits: list) -> list:
             if not wall[y, x] and (x, y) not in ex]
 
 
+def exit_distance_map(wall: np.ndarray, exits: list) -> np.ndarray:
+    """각 칸에서 가장 가까운 출구까지 이동 칸 수 (벽만 고려). 도달 불가는 -1."""
+    maps = [bfs_distances(wall, tuple(e)) for e in exits]
+    stack = np.stack([np.where(m < 0, np.iinfo(np.int32).max, m) for m in maps])
+    out = stack.min(axis=0)
+    out[out == np.iinfo(np.int32).max] = -1
+    return out.astype(np.int32)
+
+
 def _place_survivors(rng: np.random.Generator, wall: np.ndarray, exits: list, cfg: GenConfig):
     floor = _interior_floor_cells(wall, exits)
+    if cfg.max_exit_distance is not None:
+        d_exit = exit_distance_map(wall, exits)
+        floor = [c for c in floor if 0 <= d_exit[c[1], c[0]] <= cfg.max_exit_distance]
+        if len(floor) < 2:
+            raise GenerationFailed("no_cells_near_exit")
     a = floor[int(rng.integers(0, len(floor)))]
     dist = bfs_distances(wall, a)
     b_cands = [c for c in floor if c != a and dist[c[1], c[0]] >= cfg.min_ab_distance]
+    if cfg.max_ab_distance is not None:
+        b_cands = [c for c in b_cands if dist[c[1], c[0]] <= cfg.max_ab_distance]
     if not b_cands:
         raise GenerationFailed("no_b_candidates")
     b = b_cands[int(rng.integers(0, len(b_cands)))]
     return a, b, dist
+
+
+def _near_exit(c: tuple, exits: list, cfg: GenConfig) -> bool:
+    """출구 보호 구역(출구 중심 체비쇼프 exit_clear_radius 이내)에 속하는지."""
+    if cfg.exit_clear_radius < 0:
+        return False
+    return any(chebyshev(c, e) <= cfg.exit_clear_radius for e in exits)
 
 
 def _stage_probs(cfg: GenConfig, d_start: int) -> np.ndarray:
@@ -185,7 +212,8 @@ def _place_debris(rng: np.random.Generator, wall: np.ndarray, exits: list, a: tu
     debris = np.zeros((h, w), dtype=np.int8)
     floor = _interior_floor_cells(wall, exits)
     cand = [c for c in floor
-            if c != b and chebyshev(c, a) > cfg.debris_protect_radius]
+            if c != b and chebyshev(c, a) > cfg.debris_protect_radius
+            and not _near_exit(c, exits, cfg)]
     cand_set = set(cand)
 
     n_total = int(rng.integers(cfg.n_debris_range[0], cfg.n_debris_range[1] + 1))
@@ -251,18 +279,18 @@ def _place_debris(rng: np.random.Generator, wall: np.ndarray, exits: list, a: tu
 
 
 def _place_risk(rng: np.random.Generator, wall: np.ndarray, debris: np.ndarray, a: tuple,
-                cfg: GenConfig) -> np.ndarray:
+                cfg: GenConfig, exits: list = ()) -> np.ndarray:
     h, w = wall.shape
     risk = np.zeros((h, w), dtype=np.int8)
     cand = [(x, y) for y in range(h) for x in range(w)
-            if not wall[y, x] and debris[y, x] == 0
+            if not wall[y, x] and debris[y, x] == 0 and not _near_exit((x, y), exits, cfg)
             and manhattan((x, y), a) > cfg.safe_radius_manhattan]
     cand_set = set(cand)
 
     # 위험도 2: 구역마다 2칸 (시작점에서 체비쇼프 5칸 이상)
     far = [c for c in cand if chebyshev(c, a) >= cfg.risk2_min_dist_from_start]
     lvl2, seeds = set(), []
-    for idx in rng.permutation(len(far)):
+    for idx in (rng.permutation(len(far)) if cfg.n_risk2_zones > 0 else []):
         s = far[int(idx)]
         if s in lvl2 or any(chebyshev(s, o) < cfg.min_zone_spacing for o in seeds):
             continue
@@ -281,26 +309,31 @@ def _place_risk(rng: np.random.Generator, wall: np.ndarray, debris: np.ndarray, 
     if len(seeds) < cfg.n_risk2_zones:
         raise GenerationFailed("risk2_zones")
 
+    def _dist_to_lvl2(c):
+        return min((chebyshev(c, z) for z in lvl2), default=10 ** 6)
+
     # 위험도 1: 위험도 2 주변 16칸
-    near = []
-    for radius in (1, 2):
-        near = [c for c in cand if c not in lvl2
-                and min(chebyshev(c, z) for z in lvl2) <= radius]
-        if len(near) >= cfg.n_risk1_near:
-            break
-    if len(near) < cfg.n_risk1_near:
-        raise GenerationFailed("risk1_near")
-    pick = rng.choice(len(near), size=cfg.n_risk1_near, replace=False)
-    lvl1 = {near[int(i)] for i in pick}
+    lvl1 = set()
+    if cfg.n_risk1_near > 0:
+        near = []
+        for radius in (1, 2):
+            near = [c for c in cand if c not in lvl2 and _dist_to_lvl2(c) <= radius]
+            if len(near) >= cfg.n_risk1_near:
+                break
+        if len(near) < cfg.n_risk1_near:
+            raise GenerationFailed("risk1_near")
+        pick = rng.choice(len(near), size=cfg.n_risk1_near, replace=False)
+        lvl1 = {near[int(i)] for i in pick}
 
     # 위험도 1: 나머지 8칸은 맵 곳곳에 분산
-    rest = [c for c in cand if c not in lvl2 and c not in lvl1]
-    spread = [c for c in rest if min(chebyshev(c, z) for z in lvl2) > 2]
-    pool = spread if len(spread) >= cfg.n_risk1_scattered else rest
-    if len(pool) < cfg.n_risk1_scattered:
-        raise GenerationFailed("risk1_scattered")
-    pick = rng.choice(len(pool), size=cfg.n_risk1_scattered, replace=False)
-    lvl1.update(pool[int(i)] for i in pick)
+    if cfg.n_risk1_scattered > 0:
+        rest = [c for c in cand if c not in lvl2 and c not in lvl1]
+        spread = [c for c in rest if _dist_to_lvl2(c) > 2]
+        pool = spread if len(spread) >= cfg.n_risk1_scattered else rest
+        if len(pool) < cfg.n_risk1_scattered:
+            raise GenerationFailed("risk1_scattered")
+        pick = rng.choice(len(pool), size=cfg.n_risk1_scattered, replace=False)
+        lvl1.update(pool[int(i)] for i in pick)
 
     for x, y in lvl2:
         risk[y, x] = 2
@@ -325,7 +358,7 @@ def generate_scenario(config: GenConfig | None = None, seed: int = 0, return_sta
             exits = _place_exits(rng, wall, cfg)
             a, b, dist_start = _place_survivors(rng, wall, exits, cfg)
             debris = _place_debris(rng, wall, exits, a, b, dist_start, cfg)
-            risk = _place_risk(rng, wall, debris, a, cfg)
+            risk = _place_risk(rng, wall, debris, a, cfg, exits)
         except GenerationFailed as e:
             fails[str(e)] += 1
             continue

@@ -206,3 +206,17 @@ def test_survivor_path_prefers_cheaper_debris():
     w.debris[5, 6] = 2                   # 직진하면 2단계(5 tick)
     nxt = next_survivor_cell(w, (5, 5), (7, 5))
     assert nxt != (6, 5), "2단계 잔해보다 대각선 우회가 더 싸다"
+
+
+
+def test_exit_3x3_never_has_debris():
+    from curriculum import curriculum_config
+    for level in (0, 3):
+        for s in range(20):
+            w = generate_scenario(curriculum_config(level), seed=s)
+            zone = [(e[0] + dx, e[1] + dy) for e in w.exits for dx in (-1, 0, 1) for dy in (-1, 0, 1)
+                    if 0 <= e[0] + dx < W and 0 <= e[1] + dy < H]
+            assert all(w.debris[y, x] == 0 and w.risk[y, x] == 0 for x, y in zone), "출구 3×3은 잔해·위험도 0"
+            for t in range(1, 601):
+                advance_hazards(w, t, [tuple(w.survivor_pos[1])])
+            assert all(w.debris[y, x] == 0 for x, y in zone), "600 tick 뒤에도 출구 3×3에 잔해 없음"
