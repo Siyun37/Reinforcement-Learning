@@ -32,9 +32,21 @@ SURVIVOR_B = 1
 LIGHT = "light"
 SEVERE = "severe"
 
-# 잔해 단계별로 그 칸에 들어가는(넘는) 데 걸리는 tick. 3단계는 통과 불가.
-CROSS_TICKS = {0: 1, 1: 2, 2: 5}
+# 잔해 넘기 시간 (팀 합의)
+#   어떤 칸이든 들어가는 데 1 tick, 잔해 칸이면 그 칸 위에서 추가로 넘기 tick(1단계 2, 2단계 5)
+#   예) 통로 → 2단계 잔해 → 통로 = 진입 1 + 넘기 5 + 나가기(다음 칸 진입) 1 = 7 tick
+# CROSS_TICKS = 경로 계산용 "칸 진입 비용" (진입 + 넘기). 3단계는 통과 불가.
+ENTER_TICKS = 1
+CROSS_EXTRA_TICKS = {1: 2, 2: 5}
+CROSS_TICKS = {s: ENTER_TICKS + CROSS_EXTRA_TICKS.get(s, 0) for s in (0, 1, 2)}   # {0: 1, 1: 3, 2: 6}
 DEBRIS_IMPASSABLE = 3
+
+
+def cell_entry_cost(stage: int):
+    """경로 계산용 칸 진입 비용. 3단계 이상이면 None(통과 불가)."""
+    if stage >= DEBRIS_IMPASSABLE:
+        return None
+    return CROSS_TICKS[stage]
 
 # 대각선 이동·시야 차단 규칙
 #   "both": 대각선 방향과 맞닿은 상하좌우 두 칸이 "모두" 벽이면 차단 (기본값)
@@ -196,7 +208,7 @@ def next_survivor_cell(world: World, survivor_pos: tuple, robot_pos: tuple) -> O
 
     - 실제 지도(환경 쪽 정보)로 계산한다. 정책에는 공개되지 않는 계산이다.
     - 8방향 + 대각선 모서리 규칙, 3단계 잔해는 통과 불가
-    - 칸에 들어가는 비용: 잔해 없음 1, 1단계 2, 2단계 5 (넘기 시간과 동일)
+    - 칸에 들어가는 비용: 잔해 없음 1, 1단계 3, 2단계 6 (CROSS_TICKS = 진입 1 + 넘기 시간)
     - 이미 로봇과 같은 칸이면 survivor_pos를 그대로 반환
     - 경로가 없으면 None (②가 "이동 기회 없음"으로 처리)
     """
