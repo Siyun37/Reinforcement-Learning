@@ -79,6 +79,7 @@ def main():
     parser.add_argument('--eval-freq', type=int, default=100_000)
     parser.add_argument('--eval-limit', type=int, help='Smoke only; default is full validation 500')
     parser.add_argument('--no-tick-log', action='store_true')
+    parser.add_argument('--ent-coef', type=float, default=0.0, help='PPO entropy coefficient (0.03 in the five-seed experiment)')
     parser.add_argument('--b-join-reward', type=float, default=0.0,
                         help='Training-only reward for first joining B')
     parser.add_argument('--request-cost', type=float, default=EnvConfig().request_cost,
@@ -86,6 +87,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--device', default='cpu')
     args = parser.parse_args()
+    if not math.isfinite(args.ent_coef) or args.ent_coef < 0:
+        parser.error('Entropy coefficient must be finite and nonnegative')
     if any(not math.isfinite(value) or value < 0 for value in (args.b_join_reward, args.request_cost)):
         parser.error('Reward and request cost must be finite and nonnegative')
     if not 0 <= args.seed < TRAIN_SEED_MAX:
@@ -107,9 +110,10 @@ def main():
     if args.eval_limit:
         seeds = seeds[:args.eval_limit]
 
+    config = EnvConfig(b_join_reward=args.b_join_reward, request_cost=args.request_cost)
     def factory():
         env = RescueGymEnv(plan_without_debris=True,
-                           config=EnvConfig(b_join_reward=args.b_join_reward, request_cost=args.request_cost),
+                           config=config,
                            log_path=None if args.no_tick_log else args.output / 'training_ticks.jsonl.gz')
         if args.kind == 'stack':
             env = FrameStack(env, args.stack)
@@ -119,9 +123,9 @@ def main():
     vec.seed(args.seed)  # includes subsequent automatic resets through adapter's np_random
     try:
         model = make_model(args.kind, vec, seed=args.seed, n_steps=args.n_steps,
-                           batch_size=args.batch_size, n_epochs=args.epochs, device=args.device)
+                           batch_size=args.batch_size, n_epochs=args.epochs, device=args.device, ent_coef=args.ent_coef)
         metadata = dict(**vars(args), observation_version=OBS_VERSION, action_mask_version=ACTION_MASK_VERSION,
-                        base_observation_dim=OBS_DIM,
+                        severe_deadline=config.severe_deadline, max_tick=config.max_tick, base_observation_dim=OBS_DIM,
                         input_dim=OBS_DIM * (args.stack if args.kind == 'stack' else 1),
                         trainable_parameters=sum(p.numel() for p in model.policy.parameters() if p.requires_grad),
                         gamma=model.gamma, encoder=[128, 128], activation='Tanh', shared_encoder=True,

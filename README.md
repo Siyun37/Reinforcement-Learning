@@ -38,3 +38,25 @@ Both runs use observed-wall memory in A*, a one-time B join reward of +1, and a 
 python train.py --kind ppo --seed 1 --timesteps 100000 --eval-freq 25000 --eval-limit 50 --device cpu --no-tick-log --b-join-reward 1 --request-cost 1 --output runs/ppo-cost1
 python train.py --kind stack --stack 8 --seed 1 --timesteps 100000 --eval-freq 25000 --eval-limit 50 --device cpu --no-tick-log --b-join-reward 1 --request-cost 1 --output runs/stack-cost1
 ~~~
+
+### Five-seed entropy experiment
+
+Each run starts from scratch. Use seeds 1–5 for both policies and each budget
+(100,000 and 250,000 ticks). Set `--ent-coef 0.03` for this experiment.
+The severe survivor deadline is 300 ticks and the episode limit is 600 ticks.
+Validation uses the first 50 fixed validation scenarios every 25,000 ticks.
+Evaluate each final checkpoint on the first 100 fixed test scenarios.
+
+~~~powershell
+foreach ($kind in 'ppo','stack') {
+    foreach ($seed in 1..5) {
+        foreach ($budget in 100000,250000) {
+            $runDir = "runs/entropy003-$kind-seed$seed-$budget"
+            python train.py --kind $kind --stack 8 --seed $seed --timesteps $budget --ent-coef 0.03 --b-join-reward 1 --request-cost 1 --eval-freq 25000 --eval-limit 50 --device cpu --no-tick-log --output $runDir
+            if ($LASTEXITCODE -ne 0) { throw "Training failed: $runDir" }
+            python evaluate.py --models "$runDir/final.zip" --split final --limit 100 --no-tick-log --output "$runDir/test100"
+            if ($LASTEXITCODE -ne 0) { throw "Evaluation failed: $runDir" }
+        }
+    }
+}
+~~~

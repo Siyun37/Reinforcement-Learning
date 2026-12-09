@@ -122,7 +122,7 @@ class SharedEncoder(BaseFeaturesExtractor):
         return self.encoder(observations)
 
 
-def make_model(kind, env, *, seed=0, n_steps=100, batch_size=100, n_epochs=10, device='cpu'):
+def make_model(kind, env, *, seed=0, n_steps=100, batch_size=100, n_epochs=10, device='cpu', ent_coef=0.0):
     if kind not in ('ppo', 'stack', 'recurrent'):
         raise ValueError(kind)
     kwargs = dict(action_mask_version=ACTION_MASK_VERSION, features_extractor_class=SharedEncoder, share_features_extractor=True,
@@ -135,7 +135,7 @@ def make_model(kind, env, *, seed=0, n_steps=100, batch_size=100, n_epochs=10, d
                       enable_critic_lstm=True)
     return algo(policy, env, policy_kwargs=kwargs, gamma=.999, n_steps=n_steps,
                 batch_size=batch_size, n_epochs=n_epochs, learning_rate=3e-4,
-                gae_lambda=.95, clip_range=.2, ent_coef=0., seed=seed, device=device, verbose=0)
+                gae_lambda=.95, clip_range=.2, ent_coef=ent_coef, seed=seed, device=device, verbose=0)
 
 
 class ModelPolicy:
