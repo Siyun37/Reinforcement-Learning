@@ -1,0 +1,4 @@
+stable-baselines3==2.9.2
+sb3-contrib==2.9.2
+gymnasium==1.4.0
+pytest>=7,<10
